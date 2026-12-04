@@ -2,13 +2,18 @@
 # -*- coding: utf-8 -*-
 """
 Download the cppjieba `hmm_model.utf8` from a pinned commit, verify its
-SHA-256 checksum, and produce a C++ header with:
- - constexpr double Z = -3.14e+100;
- - start_prob as single-line std::array<double,4>
- - trans_prob as single-line std::array<std::array<double,4>,4>
- - emit_probs as single-line std::array<std::array<double,65536>,4> where
-   entries not present in the source are output as Z (the symbol), and
-   present entries use the original numeric literal from the file.
+SHA-256 checksum, and produce:
+ - `jieba_hmm_model.dat`: a C++ fragment with
+   - start_prob as single-line double[4]
+   - trans_prob as single-line double[4][4]
+   where the entries use the original numeric literals from the file;
+ - `hmm_emit_le.dat.zst` and `hmm_emit_be.dat.zst`: the emission table, a
+   double[4][65536] indexed by state and code point, in little- and big-endian
+   byte order, compressed with zstd. Entries not present in the source are
+   -3.14e+100 (the `Z` of the C++ code).
+
+The emission table takes 2 MiB, and most of its entries are `Z`, so it is
+embedded compressed (about 0.12 MiB) and decompressed on first use.
 
 The source URL points to a specific commit (not a branch ref), and the
 response is verified against a hard-coded SHA-256 before use, so regeneration
@@ -17,8 +22,11 @@ cppjieba repository is archived.
 """
 import hashlib
 import os
+import struct
 import sys
 import urllib.request
+
+import zstandard
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -39,8 +47,7 @@ HMM_SHA256 = "f17790586ac86dd048c8adffed052c4bd2b28ed0682972c1275e59040c0589a7"
 STATE_ORDER = ["B", "E", "M", "S"]
 STATE_COUNT = 4
 MAX_RUNE = 65536
-Z_LITERAL = "Z"  # symbol to output for missing values
-Z_VALUE = "-3.14e+100"  # numeric value used in original model (kept as comment)
+Z_VALUE = "-3.14e+100"  # the value of missing entries, `Z` in the C++ code
 
 
 def fetch_verified_lines(url, expected_sha256):
@@ -145,7 +152,7 @@ def parse_model(lines):
     return start_prob, trans_prob, emit_maps
 
 
-def format_cpp(start_prob, trans_prob, emit_maps, out_path):
+def format_cpp(start_prob, trans_prob, out_path):
     # Write single-line C++ definitions
     with open(out_path, "w", encoding="utf-8") as f:
         # start_prob single line
@@ -161,27 +168,41 @@ def format_cpp(start_prob, trans_prob, emit_maps, out_path):
         f.write(",".join(rows))
         f.write("};\n")
 
-        # emit_probs: each state a single-line array of 65536 entries.
-        # For entries present in emit_maps we use the original prob string,
-        # for missing entries we use the symbol Z (not numeric).
-        f.write(
-            f"static constexpr double emit_probs[4][{MAX_RUNE}] = {{"
-        )
-        state_chunks = []
-        for s_idx, mp in enumerate(emit_maps):
-            # build list of string tokens for this state
-            # to avoid building huge intermediate lists of strings all at once in memory
-            # we will stream join in chunks (but here we can build full string; memory ok)
-            vals = []
-            # iterate all codepoints 0..65535
-            for cp in range(MAX_RUNE):
-                if cp in mp:
-                    vals.append(mp[cp])
-                else:
-                    vals.append(Z_LITERAL)
-            state_chunks.append("{" + ",".join(vals) + "}")
-        f.write(",".join(state_chunks))
-        f.write("};\n")
+
+def emit_table(emit_maps):
+    """The emission table as a flat list of 4 * 65536 floats, state by state.
+
+    The probabilities are converted with `float`, which rounds a decimal literal
+    to the nearest double exactly like a C++ compiler does, so the table is the
+    same as the one that was compiled from the literals.
+    """
+    z = float(Z_VALUE)
+    table = []
+    for mp in emit_maps:
+        table.extend(float(mp[cp]) if cp in mp else z for cp in range(MAX_RUNE))
+    return table
+
+
+def write_emit_tables(emit_maps, data_dir):
+    table = emit_table(emit_maps)
+    count = STATE_COUNT * MAX_RUNE
+    assert len(table) == count
+
+    payload_le = struct.pack(f"<{count}d", *table)
+    payload_be = struct.pack(f">{count}d", *table)
+
+    # Symmetry self-check, as for the dictionary: the big-endian payload must be
+    # the little-endian one with every double byte-swapped.
+    assert len(payload_le) == len(payload_be) == 8 * count
+    assert struct.unpack(f"<{count}d", payload_le) == struct.unpack(f">{count}d", payload_be)
+
+    # The highest zstd level, as for the dictionary.
+    compressor = zstandard.ZstdCompressor(level=22)
+    for name, payload in (("hmm_emit_le.dat.zst", payload_le), ("hmm_emit_be.dat.zst", payload_be)):
+        out_path = os.path.join(data_dir, name)
+        with open(out_path, "wb") as f:
+            f.write(compressor.compress(payload))
+        print(f"Wrote {out_path}")
 
 
 def main():
@@ -189,8 +210,9 @@ def main():
         lines = fetch_verified_lines(HMM_URL, HMM_SHA256)
         start_prob, trans_prob, emit_maps = parse_model(lines)
         out_path = os.path.join(DATA_DIR, "jieba_hmm_model.dat")
-        format_cpp(start_prob, trans_prob, emit_maps, out_path)
+        format_cpp(start_prob, trans_prob, out_path)
         print(f"Wrote {out_path}")
+        write_emit_tables(emit_maps, DATA_DIR)
     except Exception as e:
         print("Error:", e, file=sys.stderr)
         sys.exit(1)
