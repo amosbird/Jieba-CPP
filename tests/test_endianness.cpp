@@ -11,6 +11,9 @@
 //   * header: parse <dQQ vs >dQQ, fields must be equal;
 //   * weights: float64 LE vs float64 BE, element-wise equal;
 //   * trie:    uint32 LE vs uint32 BE, element-wise equal.
+//
+// The same holds for the emission table of the HMM, `hmm_emit_be.dat.zst` and
+// `hmm_emit_le.dat.zst`: 4 x 65536 float64, element-wise equal.
 
 #include "test_main.h"
 
@@ -116,6 +119,27 @@ int main(int argc, char ** argv)
     {
         uint32_t a = loadLE<uint32_t>(le.data() + trie_off + 4 * i);
         uint32_t b = loadBE<uint32_t>(be.data() + trie_off + 4 * i);
+        if (a != b)
+        {
+            CHECK_EQ(a, b);
+            break;
+        }
+    }
+
+    // The emission table of the HMM: 4 states x 65536 code points x float64.
+    auto emit_le = zstdDecompress(readFile(dir + "/hmm_emit_le.dat.zst"));
+    auto emit_be = zstdDecompress(readFile(dir + "/hmm_emit_be.dat.zst"));
+
+    const size_t emit_count = 4 * 65536;
+    CHECK_EQ(emit_le.size(), 8 * emit_count);
+    CHECK_EQ(emit_be.size(), 8 * emit_count);
+    if (emit_le.size() != 8 * emit_count || emit_be.size() != 8 * emit_count)
+        TEST_MAIN_RETURN();
+
+    for (size_t i = 0; i < emit_count; ++i)
+    {
+        uint64_t a = loadLE<uint64_t>(emit_le.data() + 8 * i);
+        uint64_t b = loadBE<uint64_t>(emit_be.data() + 8 * i);
         if (a != b)
         {
             CHECK_EQ(a, b);

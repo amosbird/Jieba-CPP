@@ -151,6 +151,11 @@ weights, compressed with zstd. Trie keys encode each BMP code point into three
 nonzero, order-preserving bytes. Separate little- and big-endian images allow
 native loading without runtime byte swapping.
 
+The emission table of the HMM (4 states x 65536 code points, 2 MiB of `double`)
+is mostly filled with the same "impossible" value, so it is embedded compressed
+with zstd (about 0.12 MiB) as well, in little- and big-endian images, and is
+decompressed on the first use of the HMM.
+
 ## License
 
 The implementation, dictionary, and HMM model are distributed under the MIT

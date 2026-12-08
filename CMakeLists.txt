@@ -29,7 +29,7 @@ include(GNUInstallDirs)
 # --- Dependencies -----------------------------------------------------------
 #
 # The library needs two things:
-#   * zstd          — to decompress the embedded dictionary at load time
+#   * zstd          — to decompress the embedded dictionary and HMM model at load time
 #   * darts-clone    — the double-array trie (header-only: a single darts.h)
 #
 # Prefer system packages; fall back to fetching pinned sources so a clean
@@ -83,9 +83,9 @@ endif()
 
 target_compile_features(jieba PUBLIC cxx_std_23)
 
-# Public headers in include/; the embedded data (dict_le.dat.zst via #embed and
-# jieba_hmm_model.dat via #include) lives in data/ and is resolved as a quoted
-# include from the sources.
+# Public headers in include/; the embedded data (dict_le.dat.zst and
+# hmm_emit_le.dat.zst via #embed, jieba_hmm_model.dat via #include) lives in
+# data/ and is resolved as a quoted include from the sources.
 target_include_directories(jieba
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

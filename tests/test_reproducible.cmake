@@ -45,13 +45,13 @@ foreach(script generate_dict.py generate_hmm_model.py)
     endif()
 endforeach()
 
-# Compare the regenerated dictionaries against the committed ones by their
-# DECOMPRESSED payload, not the compressed bytes: zstd's container framing is not
-# guaranteed to be byte-identical across libzstd versions, but the dictionary data
-# we actually embed must be.
+# Compare the regenerated dictionaries and emission tables of the HMM against the
+# committed ones by their DECOMPRESSED payload, not the compressed bytes: zstd's
+# container framing is not guaranteed to be byte-identical across libzstd versions,
+# but the data we actually embed must be.
 find_program(ZSTD_CLI NAMES zstd)
 
-foreach(name dict_le.dat.zst dict_be.dat.zst)
+foreach(name dict_le.dat.zst dict_be.dat.zst hmm_emit_le.dat.zst hmm_emit_be.dat.zst)
     if(ZSTD_CLI)
         execute_process(COMMAND ${ZSTD_CLI} -dc "${tmp}/data/${name}"
                         OUTPUT_FILE "${tmp}/regenerated_${name}.raw" RESULT_VARIABLE r1)
@@ -80,7 +80,7 @@ foreach(name dict_le.dat.zst dict_be.dat.zst)
     message(STATUS "test_reproducible: ${name} reproduced (${what}, ${committed_sha})")
 endforeach()
 
-# The HMM model is a generated C++ source (plain text), so compare it byte-for-byte.
+# The rest of the HMM model is a generated C++ source (plain text), so compare it byte-for-byte.
 file(SHA256 "${tmp}/data/jieba_hmm_model.dat" regenerated_hmm_sha)
 file(SHA256 "${REPO}/data/jieba_hmm_model.dat" committed_hmm_sha)
 if(NOT regenerated_hmm_sha STREQUAL committed_hmm_sha)
